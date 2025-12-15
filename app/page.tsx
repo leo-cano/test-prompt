@@ -2,7 +2,7 @@
 
 import type React from "react"
 import Link from "next/link"
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -18,6 +18,14 @@ type ActivityType =
   | "compare_answers"
   | "open_ended"
   | "flashcard"
+
+interface PromptHistoryItem {
+  id: string
+  prompt: string
+  activity: ActivityType
+  timestamp: number
+  preview: string
+}
 
 const activityOptions = [
   { value: "build_phrase", label: "Build Phrase" },
@@ -36,6 +44,59 @@ export default function TestingPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [copySuccess, setCopySuccess] = useState<string | null>(null)
+  const [promptHistory, setPromptHistory] = useState<PromptHistoryItem[]>([])
+  const [showPromptHistory, setShowPromptHistory] = useState(false)
+
+  // Cargar historial de prompts al montar el componente
+  useEffect(() => {
+    const savedHistory = localStorage.getItem('prompt-history')
+    if (savedHistory) {
+      try {
+        setPromptHistory(JSON.parse(savedHistory))
+      } catch (err) {
+        console.error('Error loading prompt history:', err)
+      }
+    }
+  }, [])
+
+  // Guardar prompt en historial
+  const savePromptToHistory = (promptText: string, activityType: ActivityType, isAutoSave = false) => {
+    if (!promptText.trim()) return
+
+    // Evitar duplicados recientes (mismo prompt y activity en los últimos 5 minutos)
+    const recentDuplicate = promptHistory.find(item => 
+      item.prompt === promptText && 
+      item.activity === activityType && 
+      Date.now() - item.timestamp < 5 * 60 * 1000
+    )
+    
+    if (recentDuplicate && isAutoSave) return
+
+    const newItem: PromptHistoryItem = {
+      id: Date.now().toString(),
+      prompt: promptText,
+      activity: activityType,
+      timestamp: Date.now(),
+      preview: `${activityType} - ${promptText.substring(0, 50)}${promptText.length > 50 ? '...' : ''}`
+    }
+
+    const updatedHistory = [newItem, ...promptHistory].slice(0, 20) // Mantener últimos 20
+    setPromptHistory(updatedHistory)
+    localStorage.setItem('prompt-history', JSON.stringify(updatedHistory))
+  }
+
+  // Cargar prompt desde historial
+  const loadPromptFromHistory = (item: PromptHistoryItem) => {
+    setPrompt(item.prompt)
+    setActivity(item.activity)
+    setShowPromptHistory(false)
+  }
+
+  // Limpiar historial de prompts
+  const clearPromptHistory = () => {
+    setPromptHistory([])
+    localStorage.removeItem('prompt-history')
+  }
 
   const copyToClipboard = async (text: string, type: string) => {
     try {
@@ -72,6 +133,9 @@ export default function TestingPage() {
 
       const data = await res.json()
       setResponse(JSON.stringify(data, null, 2))
+      
+      // Auto-guardar prompt si la respuesta fue exitosa
+      savePromptToHistory(prompt, activity, true)
     } catch (err) {
       setError(err instanceof Error ? err.message : "An error occurred")
     } finally {
@@ -84,10 +148,83 @@ export default function TestingPage() {
       <div className="mx-auto max-w-6xl">
         <div className="mb-4 flex items-center justify-between">
           <h1 className="text-4xl font-bold">API Testing Interface</h1>
-          <Link href="/preview">
-            <Button variant="outline">Ver Preview de Actividades</Button>
-          </Link>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setShowPromptHistory(!showPromptHistory)}
+              className="flex items-center gap-2"
+            >
+              📝 Prompts ({promptHistory.length})
+            </Button>
+            <Link href="/preview">
+              <Button variant="outline">Ver Preview de Actividades</Button>
+            </Link>
+          </div>
         </div>
+
+        {/* Sección de Historial de Prompts */}
+        {showPromptHistory && (
+          <Card className="mb-8">
+            <CardHeader>
+              <CardTitle>Historial de Prompts</CardTitle>
+              <CardDescription>
+                {promptHistory.length > 0 
+                  ? `Historial de los últimos ${promptHistory.length} prompts utilizados`
+                  : "No hay prompts guardados aún"}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {promptHistory.length > 0 ? (
+                <div className="space-y-3">
+                  <div className="flex justify-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={clearPromptHistory}
+                      className="text-destructive hover:text-destructive"
+                    >
+                      Limpiar Historial
+                    </Button>
+                  </div>
+                  <div className="space-y-2 max-h-96 overflow-y-auto">
+                    {promptHistory.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-start justify-between rounded-lg border p-3 hover:bg-muted/50"
+                      >
+                        <div className="flex-1 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-medium px-2 py-1 bg-secondary rounded">
+                              {activityOptions.find(opt => opt.value === item.activity)?.label || item.activity}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(item.timestamp).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="text-sm text-muted-foreground line-clamp-2">
+                            {item.prompt}
+                          </p>
+                        </div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => loadPromptFromHistory(item)}
+                          className="ml-3"
+                        >
+                          Cargar
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-center text-muted-foreground py-8">
+                  No hay prompts guardados. Los prompts se guardan automáticamente cuando envías una solicitud exitosa.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
         <div className="grid gap-8 lg:grid-cols-2">
           {/* Input Section */}
@@ -126,9 +263,20 @@ export default function TestingPage() {
                   />
                 </div>
 
-                <Button type="submit" disabled={loading} className="w-full">
-                  {loading ? "Sending..." : "Send Request"}
-                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => savePromptToHistory(prompt, activity)}
+                    disabled={!prompt.trim()}
+                    className="flex-shrink-0"
+                  >
+                    💾 Guardar
+                  </Button>
+                  <Button type="submit" disabled={loading} className="flex-1">
+                    {loading ? "Sending..." : "Send Request"}
+                  </Button>
+                </div>
               </form>
             </CardContent>
           </Card>
